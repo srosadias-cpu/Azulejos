@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>Azulejo AR 2</title>
+
+  <!-- A-Frame + MindAR (versões compatíveis entre si) -->
+  <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; touch-action: none; }
+
+    /* Botão com link para o site, sempre visível sobre a câmara */
+    #site-link {
+      position: fixed;
+      left: 50%;
+      bottom: 28px;
+      transform: translateX(-50%);
+      z-index: 9999;
+      padding: 14px 26px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.92);
+      color: #111;
+      font: 600 16px/1 system-ui, sans-serif;
+      text-decoration: none;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+    }
+
+    /* Botão para repor a rotação original */
+    #reset-btn {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      z-index: 9999;
+      padding: 10px 16px;
+      border: 0;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.92);
+      color: #111;
+      font: 600 14px/1 system-ui, sans-serif;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+    }
+
+    /* O vídeo fica escondido; só serve de textura para a cena AR */
+    #arvideo { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+    /* Esconde os botões VR/AR do A-Frame (não são usados) */
+    .a-enter-vr, .a-enter-ar, .a-enter-vr-button, .a-enter-ar-button { display: none !important; }
+  </style>
+
+  <script>
+    // Componente que mostra o vídeo de fundo verde e remove o verde (chroma key)
+    AFRAME.registerComponent('chromakey-video', {
+      schema: {
+        src:        { type: 'selector' },
+        width:      { default: 1 },
+        height:     { default: 1 },
+        color:      { default: '#00ff00' }, // cor do fundo a remover
+        similarity: { default: 0.40 },      // sobe se ficar verde à volta
+        smoothness: { default: 0.08 },      // suaviza as margens
+        spill:      { default: 0.10 }       // tira o reflexo verde nas bordas
+      },
+      init() {
+        const d = this.data;
+        const tex = new THREE.VideoTexture(d.src);
+        const c = new THREE.Color(d.color);
+
+        const material = new THREE.ShaderMaterial({
+          transparent: true,
+          side: THREE.DoubleSide,
+          uniforms: {
+            map:        { value: tex },
+            keyColor:   { value: new THREE.Vector3(c.r, c.g, c.b) },
+            similarity: { value: d.similarity },
+            smoothness: { value: d.smoothness },
+            spill:      { value: d.spill }
+          },
+          vertexShader: `
+            varying vec2 vUv;
+            void main() {
+              vUv = uv;
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }`,
+          fragmentShader: `
+            uniform sampler2D map;
+            uniform vec3 keyColor;
+            uniform float similarity;
+            uniform float smoothness;
+            uniform float spill;
+            varying vec2 vUv;
+
+            vec2 RGBtoUV(vec3 rgb) {
+              return vec2(
+                rgb.r * -0.169 + rgb.g * -0.331 + rgb.b *  0.5   + 0.5,
+                rgb.r *  0.5   + rgb.g * -0.419 + rgb.b * -0.081 + 0.5
+              );
+            }
+
+            void main() {
+              vec4 rgba = texture2D(map, vUv);
+              float chromaDist = distance(RGBtoUV(rgba.rgb), RGBtoUV(keyColor));
+              float baseMask = chromaDist - similarity;
+              rgba.a = pow(clamp(baseMask / smoothness, 0.0, 1.0), 1.5);
+              float spillVal = pow(clamp(baseMask / spill, 0.0, 1.0), 1.5);
+              float desat = clamp(dot(rgba.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+              rgba.rgb = mix(vec3(desat), rgba.rgb, spillVal);
+              gl_FragColor = rgba;
+            }`
+        });
+
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(d.width, d.height), material);
+        this.el.setObject3D('mesh', mesh);
+
+        // Ajusta a altura à proporção real do vídeo, para não haver distorção
+        const video = d.src;
+        const fit = () => {
+          if (!video.videoWidth || !video.videoHeight) return;
+          const h = d.width * (video.videoHeight / video.videoWidth);
+          mesh.geometry.dispose();
+          mesh.geometry = new THREE.PlaneGeometry(d.width, h);
+        };
+        if (video.readyState >= 1) fit();
+        video.addEventListener('loadedmetadata', fit);
+      }
+    });
+
+    // O azulejo só serve para acionar a experiência.
+    // O conteúdo copia a posição do azulejo enquanto ele é visto
+    // e fica na última posição conhecida quando o azulejo se perde.
+    AFRAME.registerComponent('persist-anchor', {
+      schema: { target: { type: 'selector' } },
+      init() {
+        this.tracking = false;
+        const obj = this.el.object3D;
+        obj.matrixAutoUpdate = false;
+        obj.visible = false;
+
+        const video = document.querySelector('#arvideo');
+        video.play().catch(() => {});
+
+        this.data.target.addEventListener('targetFound', () => {
+          this.tracking = true;
+          obj.visible = true;   // a partir daqui nunca mais desaparece
+          video.play();
+        });
+        this.data.target.addEventListener('targetLost', () => {
+          this.tracking = false; // congela na última posição
+        });
+      },
+      tick() {
+        if (!this.tracking) return;
+        const src = this.data.target.object3D;
+        src.updateMatrixWorld(true);
+        this.el.object3D.matrix.copy(src.matrixWorld);
+        this.el.object3D.matrixWorldNeedsUpdate = true;
+      }
+    });
+
+    // Rotação só sobre si próprio (eixo Z), sem distorção
+    // Telemóvel: arrastar 1 dedo na horizontal ou rodar 2 dedos
+    // Computador: arrastar o rato na horizontal ou usar a roda do rato
+    AFRAME.registerComponent('gesture-rotate', {
+      schema: { speed: { default: 0.4 } }, // graus por píxel arrastado
+      init() {
+        const obj = this.el.object3D;
+        const s = this.data.speed;
+        const rad = THREE.MathUtils.degToRad;
+        const ignore = e => e.target.closest && e.target.closest('#site-link, #reset-btn');
+        const angleOf = t => Math.atan2(t[1].clientY - t[0].clientY, t[1].clientX - t[0].clientX);
+
+        let last = null;      // posição do dedo / rato
+        let lastAngle = null; // ângulo entre os dois dedos
+
+        // Arrastar na horizontal roda o objeto sobre si próprio (só eixo Z)
+        const dragXY = (x, y) => {
+          obj.rotation.z -= rad((x - last.x) * s);
+          last = { x, y };
+        };
+
+        // Toque
+        window.addEventListener('touchstart', e => {
+          if (ignore(e)) return;
+          if (e.touches.length === 1) {
+            last = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+            lastAngle = null;
+          } else if (e.touches.length === 2) {
+            lastAngle = angleOf(e.touches);
+            last = null;
+          }
+        }, { passive: true });
+
+        window.addEventListener('touchmove', e => {
+          if (e.touches.length === 1 && last) {
+            dragXY(e.touches[0].clientX, e.touches[0].clientY);
+          } else if (e.touches.length === 2 && lastAngle !== null) {
+            const a = angleOf(e.touches);
+            let delta = a - lastAngle;
+            if (delta > Math.PI) delta -= 2 * Math.PI;
+            if (delta < -Math.PI) delta += 2 * Math.PI;
+            obj.rotation.z -= delta;
+            lastAngle = a;
+          }
+        }, { passive: true });
+
+        window.addEventListener('touchend', e => {
+          if (e.touches.length === 1) {
+            last = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+            lastAngle = null;
+          } else if (e.touches.length === 0) {
+            last = null;
+            lastAngle = null;
+          }
+        });
+
+        // Rato
+        let mouseDown = false;
+        window.addEventListener('mousedown', e => {
+          if (ignore(e)) return;
+          mouseDown = true;
+          last = { x: e.clientX, y: e.clientY };
+        });
+        window.addEventListener('mousemove', e => { if (mouseDown) dragXY(e.clientX, e.clientY); });
+        window.addEventListener('mouseup', () => { mouseDown = false; last = null; });
+        window.addEventListener('wheel', e => { obj.rotation.z += rad(e.deltaY * 0.1); }, { passive: true });
+
+        // Repor
+        document.querySelector('#reset-btn').addEventListener('click', () => obj.rotation.set(0, 0, 0));
+      }
+    });
+  </script>
+</head>
+
+<body>
+  <!-- Vídeo com fundo verde (MP4 H.264), sempre em loop -->
+  <video id="arvideo" src="video2.mp4" autoplay loop muted playsinline webkit-playsinline
+         crossorigin="anonymous" preload="auto"></video>
+
+  <!-- Link para o site -->
+  <a id="site-link" href="https://redeazulejo.letras.ulisboa.pt/timeline/" target="_blank" rel="noopener">Visitar o site</a>
+
+  <!-- Repor a rotação -->
+  <button id="reset-btn" type="button">Repor</button>
+
+  <a-scene
+    mindar-image="imageTargetSrc: ./targets2.mind; uiScanning: yes; uiLoading: yes; filterMinCF: 0.0001; filterBeta: 0.001"
+    vr-mode-ui="enabled: false"
+    device-orientation-permission-ui="enabled: false">
+
+    <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+
+    <!-- O azulejo (só deteta, não tem conteúdo dentro) -->
+    <a-entity id="azulejo" mindar-image-target="targetIndex: 0"></a-entity>
+
+    <!-- O conteúdo, fora do azulejo, para não desaparecer quando ele se perde -->
+    <a-entity persist-anchor="target: #azulejo">
+      <!-- Este nível recebe a rotação feita pelo utilizador -->
+      <a-entity gesture-rotate position="0 0 0.01">
+        <!--
+          Paralelo ao azulejo, centrado nele.
+          A largura do azulejo vale 1. "width" define o tamanho do objeto
+          (1 = largura do azulejo, 0.8 = mais pequeno, 1.5 = maior).
+          A altura é calculada sozinha a partir da proporção do vídeo.
+        -->
+        <a-entity chromakey-video="src: #arvideo; width: 1"></a-entity>
+      </a-entity>
+    </a-entity>
+  </a-scene>
+</body>
+</html>
