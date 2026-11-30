@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Azulejo AR</title>
+
+  <!-- A-Frame + MindAR (versões compatíveis entre si) -->
+  <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; }
+
+    /* Botão com link para o site, sempre visível sobre a câmara */
+    #site-link {
+      position: fixed;
+      left: 50%;
+      bottom: 28px;
+      transform: translateX(-50%);
+      z-index: 9999;
+      padding: 14px 26px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.92);
+      color: #111;
+      font: 600 16px/1 system-ui, sans-serif;
+      text-decoration: none;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+    }
+
+    /* O vídeo fica escondido; só serve de textura para a cena AR */
+    #arvideo { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  </style>
+
+  <script>
+    // Componente que mostra o vídeo de fundo verde e remove o verde (chroma key)
+    AFRAME.registerComponent('chromakey-video', {
+      schema: {
+        src:        { type: 'selector' },
+        width:      { default: 1 },
+        height:     { default: 1 },
+        color:      { default: '#00ff00' }, // cor do fundo a remover
+        similarity: { default: 0.40 },      // sobe se ficar verde à volta
+        smoothness: { default: 0.08 },      // suaviza as margens
+        spill:      { default: 0.10 }       // tira o reflexo verde nas bordas
+      },
+      init() {
+        const d = this.data;
+        const video = d.src;
+        const tex = new THREE.VideoTexture(video);
+        const c = new THREE.Color(d.color);
+
+        const material = new THREE.ShaderMaterial({
+          transparent: true,
+          uniforms: {
+            map:        { value: tex },
+            keyColor:   { value: new THREE.Vector3(c.r, c.g, c.b) },
+            similarity: { value: d.similarity },
+            smoothness: { value: d.smoothness },
+            spill:      { value: d.spill }
+          },
+          vertexShader: `
+            varying vec2 vUv;
+            void main() {
+              vUv = uv;
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }`,
+          fragmentShader: `
+            uniform sampler2D map;
+            uniform vec3 keyColor;
+            uniform float similarity;
+            uniform float smoothness;
+            uniform float spill;
+            varying vec2 vUv;
+
+            vec2 RGBtoUV(vec3 rgb) {
+              return vec2(
+                rgb.r * -0.169 + rgb.g * -0.331 + rgb.b *  0.5   + 0.5,
+                rgb.r *  0.5   + rgb.g * -0.419 + rgb.b * -0.081 + 0.5
+              );
+            }
+
+            void main() {
+              vec4 rgba = texture2D(map, vUv);
+              float chromaDist = distance(RGBtoUV(rgba.rgb), RGBtoUV(keyColor));
+              float baseMask = chromaDist - similarity;
+              rgba.a = pow(clamp(baseMask / smoothness, 0.0, 1.0), 1.5);
+              float spillVal = pow(clamp(baseMask / spill, 0.0, 1.0), 1.5);
+              float desat = clamp(dot(rgba.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+              rgba.rgb = mix(vec3(desat), rgba.rgb, spillVal);
+              gl_FragColor = rgba;
+            }`
+        });
+
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(d.width, d.height), material);
+        this.el.setObject3D('mesh', mesh);
+      }
+    });
+
+    // O vídeo começa logo ao abrir e nunca pausa (loop contínuo)
+    AFRAME.registerComponent('play-on-target', {
+      init() {
+        const video = document.querySelector('#arvideo');
+        video.play().catch(() => {});
+        this.el.addEventListener('targetFound', () => video.play());
+      }
+    });
+  </script>
+</head>
+
+<body>
+  <!-- Vídeo com fundo verde (MP4 H.264). Muda o nome se for diferente -->
+  <video id="arvideo" src="video.mp4" autoplay loop muted playsinline webkit-playsinline
+         crossorigin="anonymous" preload="auto"></video>
+
+  <!-- Link para o site: troca o endereço e o texto -->
+  <a id="site-link" href="https://bsidemotion.com" target="_blank" rel="noopener">Visitar o site</a>
+
+  <a-scene
+    mindar-image="imageTargetSrc: ./targets.mind; uiScanning: yes; uiLoading: yes"
+    vr-mode-ui="enabled: false"
+    device-orientation-permission-ui="enabled: false">
+
+    <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+
+    <!-- targetIndex 0 = primeira imagem compilada no ficheiro .mind -->
+    <a-entity mindar-image-target="targetIndex: 0" play-on-target>
+
+      <!--
+        A largura do azulejo vale 1.
+        width/height: ajusta à proporção do vídeo (ex.: vídeo 1080x1920 -> width 1, height 1.78).
+
+        OPÇÃO A (ativa): vídeo deitado sobre o azulejo, de frente para a câmara.
+        OPÇÃO B: modelo "de pé" a sair do azulejo (azulejo numa mesa ou chão):
+                 troca por  rotation="90 0 0" position="0 0 0.89"  (z = metade da height)
+      -->
+      <a-entity
+        chromakey-video="src: #arvideo; width: 1; height: 1"
+        position="0 0 0.01">
+      </a-entity>
+
+    </a-entity>
+  </a-scene>
+</body>
+</html>
