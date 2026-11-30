@@ -45,6 +45,9 @@
 
     /* O vídeo fica escondido; só serve de textura para a cena AR */
     #arvideo { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+    /* Esconde os botões VR/AR do A-Frame (não são usados) */
+    .a-enter-vr, .a-enter-ar, .a-enter-vr-button, .a-enter-ar-button { display: none !important; }
   </style>
 
   <script>
@@ -107,7 +110,19 @@
             }`
         });
 
-        this.el.setObject3D('mesh', new THREE.Mesh(new THREE.PlaneGeometry(d.width, d.height), material));
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(d.width, d.height), material);
+        this.el.setObject3D('mesh', mesh);
+
+        // Ajusta a altura à proporção real do vídeo, para não haver distorção
+        const video = d.src;
+        const fit = () => {
+          if (!video.videoWidth || !video.videoHeight) return;
+          const h = d.width * (video.videoHeight / video.videoWidth);
+          mesh.geometry.dispose();
+          mesh.geometry = new THREE.PlaneGeometry(d.width, h);
+        };
+        if (video.readyState >= 1) fit();
+        video.addEventListener('loadedmetadata', fit);
       }
     });
 
@@ -244,10 +259,11 @@
       <a-entity gesture-rotate position="0 0 0.01">
         <!--
           Paralelo ao azulejo, centrado nele.
-          A largura do azulejo vale 1.
-          width/height: proporção do vídeo (ex.: vídeo 1080x1920 -> width 1, height 1.78).
+          A largura do azulejo vale 1. "width" define o tamanho do objeto
+          (1 = largura do azulejo, 0.8 = mais pequeno, 1.5 = maior).
+          A altura é calculada sozinha a partir da proporção do vídeo.
         -->
-        <a-entity chromakey-video="src: #arvideo; width: 1; height: 1"></a-entity>
+        <a-entity chromakey-video="src: #arvideo; width: 1.5"></a-entity>
       </a-entity>
     </a-entity>
   </a-scene>
