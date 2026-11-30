@@ -158,75 +158,54 @@
       }
     });
 
-    // Rotação só sobre si próprio (eixo Z), sem distorção
-    // Telemóvel: arrastar 1 dedo na horizontal ou rodar 2 dedos
-    // Computador: arrastar o rato na horizontal ou usar a roda do rato
-    AFRAME.registerComponent('gesture-rotate', {
-      schema: { speed: { default: 0.4 } }, // graus por píxel arrastado
+    // Aumentar e diminuir o objeto (sem rotação), sempre proporcional
+    // Telemóvel: afastar/aproximar 2 dedos (pinça)
+    // Computador: roda do rato
+    AFRAME.registerComponent('gesture-scale', {
+      schema: {
+        min: { default: 0.3 }, // tamanho mínimo (0.3 = 30%)
+        max: { default: 3 }    // tamanho máximo (3 = 300%)
+      },
       init() {
         const obj = this.el.object3D;
-        const s = this.data.speed;
-        const rad = THREE.MathUtils.degToRad;
-        const ignore = e => e.target.closest && e.target.closest('#site-link, #reset-btn');
-        const angleOf = t => Math.atan2(t[1].clientY - t[0].clientY, t[1].clientX - t[0].clientX);
+        const { min, max } = this.data;
+        let scale = 1;
+        let startDist = null;
+        let startScale = 1;
 
-        let last = null;      // posição do dedo / rato
-        let lastAngle = null; // ângulo entre os dois dedos
-
-        // Arrastar na horizontal roda o objeto sobre si próprio (só eixo Z)
-        const dragXY = (x, y) => {
-          obj.rotation.z -= rad((x - last.x) * s);
-          last = { x, y };
+        const apply = s => {
+          scale = Math.min(max, Math.max(min, s));
+          obj.scale.set(scale, scale, scale); // igual nos 3 eixos = sem distorção
         };
+        const dist = t => Math.hypot(t[1].clientX - t[0].clientX, t[1].clientY - t[0].clientY);
+        const ignore = e => e.target.closest && e.target.closest('#site-link, #reset-btn');
 
         // Toque
         window.addEventListener('touchstart', e => {
           if (ignore(e)) return;
-          if (e.touches.length === 1) {
-            last = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-            lastAngle = null;
-          } else if (e.touches.length === 2) {
-            lastAngle = angleOf(e.touches);
-            last = null;
+          if (e.touches.length === 2) {
+            startDist = dist(e.touches);
+            startScale = scale;
           }
         }, { passive: true });
 
         window.addEventListener('touchmove', e => {
-          if (e.touches.length === 1 && last) {
-            dragXY(e.touches[0].clientX, e.touches[0].clientY);
-          } else if (e.touches.length === 2 && lastAngle !== null) {
-            const a = angleOf(e.touches);
-            let delta = a - lastAngle;
-            if (delta > Math.PI) delta -= 2 * Math.PI;
-            if (delta < -Math.PI) delta += 2 * Math.PI;
-            obj.rotation.z -= delta;
-            lastAngle = a;
+          if (e.touches.length === 2 && startDist) {
+            apply(startScale * dist(e.touches) / startDist);
           }
         }, { passive: true });
 
         window.addEventListener('touchend', e => {
-          if (e.touches.length === 1) {
-            last = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-            lastAngle = null;
-          } else if (e.touches.length === 0) {
-            last = null;
-            lastAngle = null;
-          }
+          if (e.touches.length < 2) startDist = null;
         });
 
         // Rato
-        let mouseDown = false;
-        window.addEventListener('mousedown', e => {
-          if (ignore(e)) return;
-          mouseDown = true;
-          last = { x: e.clientX, y: e.clientY };
-        });
-        window.addEventListener('mousemove', e => { if (mouseDown) dragXY(e.clientX, e.clientY); });
-        window.addEventListener('mouseup', () => { mouseDown = false; last = null; });
-        window.addEventListener('wheel', e => { obj.rotation.z += rad(e.deltaY * 0.1); }, { passive: true });
+        window.addEventListener('wheel', e => {
+          apply(scale * (e.deltaY < 0 ? 1.08 : 1 / 1.08));
+        }, { passive: true });
 
         // Repor
-        document.querySelector('#reset-btn').addEventListener('click', () => obj.rotation.set(0, 0, 0));
+        document.querySelector('#reset-btn').addEventListener('click', () => apply(1));
       }
     });
   </script>
@@ -240,7 +219,7 @@
   <!-- Link para o site -->
   <a id="site-link" href="https://redeazulejo.letras.ulisboa.pt/timeline/" target="_blank" rel="noopener">Visitar o site</a>
 
-  <!-- Repor a rotação -->
+  <!-- Repor o tamanho original -->
   <button id="reset-btn" type="button">Repor</button>
 
   <a-scene
@@ -255,8 +234,8 @@
 
     <!-- O conteúdo, fora do azulejo, para não desaparecer quando ele se perde -->
     <a-entity persist-anchor="target: #azulejo">
-      <!-- Este nível recebe a rotação feita pelo utilizador -->
-      <a-entity gesture-rotate position="0 0 0.01">
+      <!-- Este nível recebe o zoom feito pelo utilizador -->
+      <a-entity gesture-scale position="0 0 0.01">
         <!--
           Paralelo ao azulejo, centrado nele.
           A largura do azulejo vale 1. "width" define o tamanho do objeto
