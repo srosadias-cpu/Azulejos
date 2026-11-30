@@ -158,9 +158,9 @@
       }
     });
 
-    // Rotação nos três eixos
-    // Telemóvel: 1 dedo arrasta = eixos X e Y ; 2 dedos a rodar = eixo Z
-    // Computador: arrastar com o rato = X e Y ; roda do rato = Z
+    // Rotação só sobre si próprio (eixo Z), sem distorção
+    // Telemóvel: arrastar 1 dedo na horizontal ou rodar 2 dedos
+    // Computador: arrastar o rato na horizontal ou usar a roda do rato
     AFRAME.registerComponent('gesture-rotate', {
       schema: { speed: { default: 0.4 } }, // graus por píxel arrastado
       init() {
@@ -173,9 +173,9 @@
         let last = null;      // posição do dedo / rato
         let lastAngle = null; // ângulo entre os dois dedos
 
+        // Arrastar na horizontal roda o objeto sobre si próprio (só eixo Z)
         const dragXY = (x, y) => {
-          obj.rotation.y += rad((x - last.x) * s);
-          obj.rotation.x += rad((y - last.y) * s);
+          obj.rotation.z -= rad((x - last.x) * s);
           last = { x, y };
         };
 
