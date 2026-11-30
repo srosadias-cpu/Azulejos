@@ -158,26 +158,34 @@
       }
     });
 
-    // Aumentar e diminuir o objeto (sem rotação), sempre proporcional
-    // Telemóvel: afastar/aproximar 2 dedos (pinça)
-    // Computador: roda do rato
+    // Aumentar/diminuir (sempre proporcional) e mover para a esquerda/direita
+    // Telemóvel: 2 dedos em pinça = tamanho ; deslizar os 2 dedos para os lados = mover
+    // Computador: roda do rato = tamanho ; arrastar com o rato para os lados = mover
     AFRAME.registerComponent('gesture-scale', {
       schema: {
-        min: { default: 0.3 }, // tamanho mínimo (0.3 = 30%)
-        max: { default: 3 }    // tamanho máximo (3 = 300%)
+        min:      { default: 0.3 }, // tamanho mínimo (0.3 = 30%)
+        max:      { default: 3 },   // tamanho máximo (3 = 300%)
+        panSpeed: { default: 2 },   // deslocação ao arrastar a largura total do ecrã (1 = largura do azulejo)
+        panLimit: { default: 2 }    // distância máxima para cada lado (em larguras de azulejo)
       },
       init() {
         const obj = this.el.object3D;
-        const { min, max } = this.data;
+        const d = this.data;
+        const baseX = obj.position.x;
         let scale = 1;
-        let startDist = null;
-        let startScale = 1;
+        let startDist = null, startScale = 1;
+        let startMid = null, startX = baseX;
 
-        const apply = s => {
-          scale = Math.min(max, Math.max(min, s));
+        const applyScale = s => {
+          scale = Math.min(d.max, Math.max(d.min, s));
           obj.scale.set(scale, scale, scale); // igual nos 3 eixos = sem distorção
         };
+        const applyX = x => {
+          obj.position.x = Math.min(baseX + d.panLimit, Math.max(baseX - d.panLimit, x));
+        };
         const dist = t => Math.hypot(t[1].clientX - t[0].clientX, t[1].clientY - t[0].clientY);
+        const midX = t => (t[0].clientX + t[1].clientX) / 2;
+        const pxToUnits = px => (px / window.innerWidth) * d.panSpeed;
         const ignore = e => e.target.closest && e.target.closest('#site-link, #reset-btn');
 
         // Toque
@@ -186,26 +194,42 @@
           if (e.touches.length === 2) {
             startDist = dist(e.touches);
             startScale = scale;
+            startMid = midX(e.touches);
+            startX = obj.position.x;
           }
         }, { passive: true });
 
         window.addEventListener('touchmove', e => {
           if (e.touches.length === 2 && startDist) {
-            apply(startScale * dist(e.touches) / startDist);
+            applyScale(startScale * dist(e.touches) / startDist);
+            applyX(startX + pxToUnits(midX(e.touches) - startMid));
           }
         }, { passive: true });
 
         window.addEventListener('touchend', e => {
-          if (e.touches.length < 2) startDist = null;
+          if (e.touches.length < 2) { startDist = null; startMid = null; }
         });
 
         // Rato
+        let mouseStart = null;
+        window.addEventListener('mousedown', e => {
+          if (ignore(e)) return;
+          mouseStart = e.clientX;
+          startX = obj.position.x;
+        });
+        window.addEventListener('mousemove', e => {
+          if (mouseStart !== null) applyX(startX + pxToUnits(e.clientX - mouseStart));
+        });
+        window.addEventListener('mouseup', () => { mouseStart = null; });
         window.addEventListener('wheel', e => {
-          apply(scale * (e.deltaY < 0 ? 1.08 : 1 / 1.08));
+          applyScale(scale * (e.deltaY < 0 ? 1.08 : 1 / 1.08));
         }, { passive: true });
 
-        // Repor
-        document.querySelector('#reset-btn').addEventListener('click', () => apply(1));
+        // Repor tamanho e posição
+        document.querySelector('#reset-btn').addEventListener('click', () => {
+          applyScale(1);
+          obj.position.x = baseX;
+        });
       }
     });
   </script>
@@ -219,7 +243,7 @@
   <!-- Link para o site -->
   <a id="site-link" href="https://redeazulejo.letras.ulisboa.pt/timeline/" target="_blank" rel="noopener">Visitar o site</a>
 
-  <!-- Repor o tamanho original -->
+  <!-- Repor o tamanho e a posição originais -->
   <button id="reset-btn" type="button">Repor</button>
 
   <a-scene
@@ -234,7 +258,7 @@
 
     <!-- O conteúdo, fora do azulejo, para não desaparecer quando ele se perde -->
     <a-entity persist-anchor="target: #azulejo">
-      <!-- Este nível recebe o zoom feito pelo utilizador -->
+      <!-- Este nível recebe o zoom e o movimento feitos pelo utilizador -->
       <a-entity gesture-scale position="0 0 0.01">
         <!--
           Paralelo ao azulejo, centrado nele.
