@@ -46,12 +46,12 @@
       },
       init() {
         const d = this.data;
-        const video = d.src;
-        const tex = new THREE.VideoTexture(video);
+        const tex = new THREE.VideoTexture(d.src);
         const c = new THREE.Color(d.color);
 
         const material = new THREE.ShaderMaterial({
           transparent: true,
+          side: THREE.DoubleSide,
           uniforms: {
             map:        { value: tex },
             keyColor:   { value: new THREE.Vector3(c.r, c.g, c.b) },
@@ -92,53 +92,76 @@
             }`
         });
 
-        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(d.width, d.height), material);
-        this.el.setObject3D('mesh', mesh);
+        this.el.setObject3D('mesh', new THREE.Mesh(new THREE.PlaneGeometry(d.width, d.height), material));
       }
     });
 
-    // O vídeo começa logo ao abrir e nunca pausa (loop contínuo)
-    AFRAME.registerComponent('play-on-target', {
+    // O azulejo só serve para acionar a experiência.
+    // O conteúdo copia a posição do azulejo enquanto ele é visto
+    // e fica na última posição conhecida quando o azulejo se perde.
+    AFRAME.registerComponent('persist-anchor', {
+      schema: { target: { type: 'selector' } },
       init() {
+        this.tracking = false;
+        const obj = this.el.object3D;
+        obj.matrixAutoUpdate = false;
+        obj.visible = false;
+
         const video = document.querySelector('#arvideo');
         video.play().catch(() => {});
-        this.el.addEventListener('targetFound', () => video.play());
+
+        this.data.target.addEventListener('targetFound', () => {
+          this.tracking = true;
+          obj.visible = true;   // a partir daqui nunca mais desaparece
+          video.play();
+        });
+        this.data.target.addEventListener('targetLost', () => {
+          this.tracking = false; // congela na última posição
+        });
+      },
+      tick() {
+        if (!this.tracking) return;
+        const src = this.data.target.object3D;
+        src.updateMatrixWorld(true);
+        this.el.object3D.matrix.copy(src.matrixWorld);
+        this.el.object3D.matrixWorldNeedsUpdate = true;
       }
     });
   </script>
 </head>
 
 <body>
-  <!-- Vídeo com fundo verde (MP4 H.264). Muda o nome se for diferente -->
+  <!-- Vídeo com fundo verde (MP4 H.264), sempre em loop -->
   <video id="arvideo" src="video.mp4" autoplay loop muted playsinline webkit-playsinline
          crossorigin="anonymous" preload="auto"></video>
 
   <!-- Link para o site: troca o endereço e o texto -->
-  <a id="site-link" href="https://bsidemotion.com" target="_blank" rel="noopener">Visitar o site</a>
+  <a id="site-link" href="https://www.ericeiramag.pt/azulejo/" target="_blank" rel="noopener">Visitar o site</a>
 
   <a-scene
-    mindar-image="imageTargetSrc: ./targets.mind; uiScanning: yes; uiLoading: yes"
+    mindar-image="imageTargetSrc: ./targets.mind; uiScanning: yes; uiLoading: yes; filterMinCF: 0.0001; filterBeta: 0.001"
     vr-mode-ui="enabled: false"
     device-orientation-permission-ui="enabled: false">
 
     <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
 
-    <!-- targetIndex 0 = primeira imagem compilada no ficheiro .mind -->
-    <a-entity mindar-image-target="targetIndex: 0" play-on-target>
+    <!-- O azulejo (só deteta, não tem conteúdo dentro) -->
+    <a-entity id="azulejo" mindar-image-target="targetIndex: 0"></a-entity>
 
+    <!-- O conteúdo, fora do azulejo, para não desaparecer quando ele se perde -->
+    <a-entity persist-anchor="target: #azulejo">
       <!--
         A largura do azulejo vale 1.
-        width/height: ajusta à proporção do vídeo (ex.: vídeo 1080x1920 -> width 1, height 1.78).
-
-        OPÇÃO A (ativa): vídeo deitado sobre o azulejo, de frente para a câmara.
-        OPÇÃO B: modelo "de pé" a sair do azulejo (azulejo numa mesa ou chão):
-                 troca por  rotation="90 0 0" position="0 0 0.89"  (z = metade da height)
+        width/height: proporção do vídeo (ex.: vídeo 1080x1920 -> width 1, height 1.78).
+        rotation 90 0 0 põe o vídeo de pé, perpendicular ao azulejo.
+        position z = metade da height, para a base assentar no azulejo
+        (height 1 -> z 0.5 ; height 1.78 -> z 0.89).
       -->
       <a-entity
         chromakey-video="src: #arvideo; width: 1; height: 1"
-        position="0 0 0.01">
+        rotation="90 0 0"
+        position="0 0 0.5">
       </a-entity>
-
     </a-entity>
   </a-scene>
 </body>
